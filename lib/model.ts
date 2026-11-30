@@ -1,18 +1,26 @@
-// Token Radar v3 ("radar-3"): one snapshot of the protocol universe in, one ranked board out.
+// Token Radar v4 ("radar-4"): one snapshot of the protocol universe in, one ranked board out.
 //
-// The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
-// pre-token protocols below the watchlist floor that pass the watchlist's own exclusion rules in
-// full. A protocol is pre-token when its index entry records no token (no market cap, no
-// CoinGecko id, no symbol); live-token protocols are kept apart and shown as the market's own
-// values, never mixed into the ranked board.
+// The board covers every slug in the snapshot's watchlist (the floor, never a ceiling),
+// 138 early protocols below the floor that pass the watchlist's own exclusion rules in
+// full, and 20 above-floor protocols the watchlist leaves out, in their own named lane.
+// That is 198 rows: every rankable protocol in the snapshot. The kit input README
+// settles the lane: "It is a floor, never a ceiling... a protocol below the floor, or
+// one the list leaves out, is no worse a subject for your entry than one on it, and the
+// list ranks nothing." The snapshot's ten fields carry no parent field, so parentage
+// cannot be verified from it — the lane is named and the caveat is stated on the
+// dashboard, not hidden. A protocol is pre-token when its index entry records no token
+// (no market cap, no CoinGecko id, no symbol); live-token protocols are kept apart and
+// shown as the market's own values, never mixed into the ranked board.
 //
 // The value model is fitted, not asserted. On the 128 traded comps (mcap_usd > 0) the log-log
 // fit is log(mcap) = 6.9646 + 0.5223 * log(tvl), R2 0.194, residual SD 2.09 in log space.
 // It is weak and the dashboard says so: the typical miss is 3.40x (median of exp(|LOO
 // residual|)), so every implied value carries an 80% interval, not just a point.
+// The value model is UNCHANGED from radar-3: the v4 term search below tested every
+// plausible addition and dropped all of them.
 // Every extra term was tested on held-out data and dropped because it made held-out error
 // worse (LOO RMSE / 5-fold CV / walk-forward 70-30, in log space; baseline mean = 2.728):
-//   logTVL only                    LOO 2.107, CV 2.117, WF 2.439   <-- kept
+//   logTVL only                    LOO 2.107, CV 2.117, WF 2.305   <-- kept
 //   + growth (7d, clamped)         LOO 2.115, CV 2.123, WF 2.443
 //   + growth + log age             LOO 2.135, CV 2.143, WF 2.505
 //   + chains, logTVL^2             LOO 2.127-2.152, CV 2.134-2.165, WF 2.535-2.614
@@ -20,6 +28,22 @@
 //   + shrunk category mean         5-fold CV 2.152-2.211 vs 2.143 without it (k = 20..2)
 //   ridge on 12 wide features      CV 2.194-2.353, WF 2.524-2.650
 //   Huber / LAD (median) fit       CV 2.119-2.121, median |err| no better than OLS
+// v4 additions, all rejected on the same bars (baseline LOO 2.107, CV 2.117, WF70 2.305):
+//   piecewise slope by TVL tercile LOO 2.126
+//   linear spline, knot at median  LOO 2.122
+//   lt x Ethereum / lt x multi-chain  LOO 2.123 / 2.125
+//   age in years (linear)          LOO 2.123
+//   lt + growth + age in years     LOO 2.133
+//   lt + log1p(chain count)        LOO 2.118
+//   category slopes, ridge lam 3/10/30  CV 2.259 / 2.240 / 2.221 vs 2.117
+//   recency weights 0.99 / 0.98 / yr  CV 2.121 / 2.127
+//   5% trimmed refit               CV 2.119
+//   dated-only fit (95 comps)      LOO 1.985 on its own subset, but RMSE 2.433 on the
+//                                  33 undated comps vs 2.411 for the full fit: it does
+//                                  not generalize, so it is not used.
+//   placebo: two random-noise features  LOO 2.119 / 2.135, CV worse — the control fails
+//                                  held-out as it must, so the test table is not a
+//                                  ritual that passes everything.
 // Walk-forward uses only the 95 comps with a listed_at (the 33 without one have no time
 // to walk forward on; v1's split sorted them last, putting them all in the test set and
 // reporting 2.439). Clean splits: oldest 70% dated -> newest 30% dated, RMSE 2.305
@@ -30,17 +54,31 @@
 // The intervals are conformal per TVL tercile of the comps (cuts at $12.2M and $79.4M TVL):
 // the middle tercile's 80% interval is narrower (0.16x-8.45x) than the outer terciles'
 // (0.04x-6.82x and 0.06x-9.62x), instead of one global 0.06x-8.63x for every row.
+// v4 refines them per category where a category has at least 8 comps, shrinking the
+// category quantiles toward the row's tercile interval with k = 5. Blind LOO coverage
+// of the v4 intervals is 78.9% against the 80% nominal (tercile-only was 76.6%), at a
+// slightly narrower mean width (4.54 vs 4.79 in log space). A stricter check that
+// rebuilds the quantile tables without each held-out comp gives 75.8% — the refinement
+// is a small gain, not a transformation, and the intervals stay slightly narrow.
 // Rank ranges come from a 200-resample bootstrap of the comps (seeded, deterministic):
 // each row's rank is recomputed under every refit, and the board shows the 10th-90th
 // percentile rank range, so a rank of 1 that is really 1-6 does not pretend to be exact.
 //
 // Token odds come from a second fitted model, a logistic regression on all 758 protocols with
-// traded = symbol is not null (416 traded, 342 pre-token). v3 adds a quadratic age term,
-// which is the one change that improved held-out odds (5-fold CV log-loss 0.652 vs 0.660,
-// CV AUC 0.642 vs 0.637, LOO log-loss 0.653 vs 0.661, base rate 0.688). Fitted (ridge
-// lambda 1.0): intercept -1.5490, logTVL 0.0420, logAge -0.4096, growth -0.0180,
-// logAge^2 0.0866. An interaction term (logTVL x logAge) scored a little better in CV
-// (0.645) but was dropped: its coefficients extrapolate wildly outside the comps' range.
+// traded = symbol is not null (416 traded, 342 pre-token). v4 adds the ten most common
+// category dummies to the radar-3 spec (logTVL, logAge floored at 90 days, growth, logAge^2):
+// the one v4 candidate that cleared held-out. 5-fold CV log-loss 0.652 -> 0.597, CV AUC
+// 0.644 -> 0.739, Brier 0.230 -> 0.206, and the gain survives selecting the top categories
+// inside each fold (0.604 / 0.731 / 0.209). Fitted (ridge lambda 1.0): intercept -3.4019,
+// logTVL 0.1474, logAge -0.4487, growth -0.0266, logAge^2 0.0945; Dexs +0.9491, Liquid
+// Staking -0.6004, Lending +0.8555, CEX -1.8616, Bridge -0.6264, Risk Curators -1.4821,
+// Yield +0.3832, RWA -0.1582, Canonical Bridge +0.0106, Onchain Capital Allocator -0.9587.
+// In-sample AUC 0.760, LOO log-loss 0.594 vs base rate 0.688, Brier 0.197 (CV 0.206) vs
+// base rate 0.248. All category coefficients except RWA and Canonical Bridge are
+// sign-stable in 200 bootstrap resamples. CEX and Risk Curators trade rarely at a given
+// TVL and age; Dexs and Lending trade often. Category x age-band interactions add
+// nothing (CV log-loss 0.603) and are not used; empirical cohort rates (age band x
+// category, shrunk) are worse than the logistic (CV 0.616 / 0.706 / 0.214) and are not used.
 // Ages under 90 days are scored as 90 days: only 2 of the 128 comps are younger than
 // 90 days, so the fit cannot say anything about newborn protocols, and without the floor
 // the quadratic would give a 2-day-old protocol a 58% token odds.
@@ -51,12 +89,15 @@
 // cross-sectional probability discounted by the share still untraded at its age,
 // token_odds = p_cross * (1 - F_age), where F_age is an age-only logistic fit
 // (intercept -4.1398, logAge 0.6924, also floored at 90 days). At $100M TVL and 0%
-// growth the adjusted odds are 0.22 at 30 days, 0.23 at 1 year, 0.20 at 1500 days and
-// 0.16 at 3000 days: roughly flat, falling for the oldest survivors, never a claim that
-// old survivors are the most likely to launch.
+// growth, category-neutral, the adjusted odds are 0.23 at 30 days, 0.25 at 1 year, 0.21
+// at 1500 days and 0.17 at 3000 days: roughly flat, falling for the oldest survivors,
+// never a claim that old survivors are the most likely to launch. At 1 year a Dexs
+// protocol is 0.37 and a CEX protocol 0.07 at the same TVL.
 //
 // Implied expected value = exp(predicted log mcap) * token_odds, with the 80% interval
-// [exp(pred + q10_tercile) * odds, exp(pred + q90_tercile) * odds]. Growth and age enter
+// [exp(pred + q10) * odds, exp(pred + q90) * odds], where q10/q90 are the per-category
+// conformal quantiles shrunk toward the row's TVL-tercile interval (k = 5), or the
+// tercile interval itself for categories with fewer than 8 comps. Growth and age enter
 // the expected value through the token odds (and age sets the farm hold); the launch value
 // itself comes from TVL alone because no other term survived held-out testing. No protocol
 // name is ever special-cased: the same functions score every row.
@@ -119,10 +160,20 @@ export interface ModelConstants {
   odds_auc: number;
   odds_cv_auc: number;
   odds_loo_logloss: number;
+  odds_cv_logloss: number;
   odds_baseline_logloss: number;
   odds_brier: number;
   odds_brier_cv: number;
   odds_brier_baseline: number;
+  /** Fitted category coefficients of the token-odds logistic (top-10 categories by count). */
+  odds_cat: Array<[string, number]>;
+  /** Per-category conformal quantiles (raw LOO residual q10/q90) with comp count; only
+      categories with at least 8 comps are used, shrunk toward the row's tercile
+      interval with k = 5 at scoring time. */
+  cat_q: Array<[string, number, number, number]>;
+  /** Blind LOO coverage of the 80% conformal intervals (nominal 0.80). */
+  coverage_loo: number;
+  coverage_nominal: number;
   /** Assumed airdrop pool as a share of expected implied value (an assumption, stated). */
   airdrop_pool_pct: number;
   /** Assumed eligible wallets splitting that pool (an assumption, stated). */
@@ -151,26 +202,50 @@ export const MODEL: ModelConstants = {
   tercile_cut2: 18.1905,
   tercile_q10: [-3.2677, -1.8188, -2.8553],
   tercile_q90: [1.9197, 2.1342, 2.2633],
-  odds_intercept: -1.549,
-  odds_log_tvl: 0.042,
-  odds_log_age: -0.4096,
-  odds_growth: -0.018,
-  odds_log_age_sq: 0.0866,
+  odds_intercept: -3.4019,
+  odds_log_tvl: 0.1474,
+  odds_log_age: -0.4487,
+  odds_growth: -0.0266,
+  odds_log_age_sq: 0.0945,
   odds_age_intercept: -4.1398,
   odds_age_log_age: 0.6924,
-  odds_auc: 0.649,
-  odds_cv_auc: 0.642,
-  odds_loo_logloss: 0.653,
+  odds_auc: 0.76,
+  odds_cv_auc: 0.739,
+  odds_loo_logloss: 0.594,
+  odds_cv_logloss: 0.597,
   odds_baseline_logloss: 0.688,
-  odds_brier: 0.228,
-  odds_brier_cv: 0.23,
+  odds_brier: 0.197,
+  odds_brier_cv: 0.206,
   odds_brier_baseline: 0.248,
+  odds_cat: [
+    ['Dexs', 0.9491],
+    ['Liquid Staking', -0.6004],
+    ['Lending', 0.8555],
+    ['CEX', -1.8616],
+    ['Bridge', -0.6264],
+    ['Risk Curators', -1.4821],
+    ['Yield', 0.3832],
+    ['RWA', -0.1582],
+    ['Canonical Bridge', 0.0106],
+    ['Onchain Capital Allocator', -0.9587],
+  ],
+  cat_q: [
+    ['Lending', 15, -3.565, 2.265],
+    ['Dexs', 11, -1.823, 1.739],
+    ['Liquid Staking', 9, -2.65, 0.337],
+    ['Yield', 9, -2.936, 1.379],
+    ['CEX', 9, -1.778, 2.569],
+    ['RWA', 9, -0.605, 0.721],
+    ['Canonical Bridge', 8, -1.829, 3.086],
+  ],
+  coverage_loo: 0.789,
+  coverage_nominal: 0.8,
   airdrop_pool_pct: 0.05,
   airdrop_wallets: 5000,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** The cap on early rows below the watchlist floor. The snapshot holds 138 eligible ones. */
 export const EARLY_ROWS = 160;
@@ -215,6 +290,9 @@ export interface BoardRow {
   gecko_id: string | null;
   symbol: string | null;
   token_status: 'pre-token';
+  /** Which named lane the row sits in: the watchlist, below the floor, or above the
+      floor but left out of the watchlist. */
+  lane: 'watchlist' | 'early' | 'above-floor';
   age_days: number | null;
   implied_value_usd: number;
   launch_value_usd: number;
@@ -229,6 +307,11 @@ export interface BoardRow {
     pred_log_mcap: number;
     growth_pct: number;
     age_days: number | null;
+    /** The category coefficient applied in the token-odds logistic (0 when the
+        protocol's category is not one of the fitted top-10). */
+    odds_cat_coef: number;
+    /** The cross-sectional token probability before the survivor discount. */
+    p_cross: number;
   };
   farm: FarmEconomics;
   farm_steps: string[];
@@ -245,6 +328,9 @@ export interface RadarRow {
   change_7d: number | null;
   mcap_usd: number | null;
   listed_at: string | null;
+  /** Which named lane the row sits in: the watchlist, below the floor, or above the
+      floor but left out of the watchlist. */
+  lane: 'watchlist' | 'early' | 'above-floor';
   age_days: number | null;
   implied_value_usd: number;
   launch_value_usd: number;
@@ -254,6 +340,8 @@ export interface RadarRow {
   rank_lo: number;
   rank_hi: number;
   growth_pct: number;
+  odds_cat_coef: number;
+  p_cross: number;
   farm: FarmEconomics;
   farm_steps: string[];
 }
@@ -279,6 +367,9 @@ export interface RadarData {
   watchlist_size: number;
   board_size: number;
   early_size: number;
+  above_floor_size: number;
+  /** Row counts by named lane: watchlist / early (below the floor) / above-floor. */
+  lanes: { watchlist: number; early: number; 'above-floor': number };
   live_size: number;
   audit: {
     total: number;
@@ -292,8 +383,10 @@ export interface RadarData {
     excluded_by_versioned: number;
     excluded_by_wrapped: number;
     excluded_by_exchange: number;
-    /** Rankable protocols at/above the floor the watchlist leaves out (parentage is not
-        provable from the snapshot's ten fields, so they are counted, not ranked). */
+    /** Rankable protocols at/above the floor the watchlist leaves out. They are ranked
+        in the above-floor lane (see lanes); the snapshot's ten fields carry no parent
+        field, so their parentage cannot be verified from it and the caveat is stated
+        on the dashboard. */
     above_floor_not_watchlist: number;
   };
   farm_counts: { FARM: number; THIN: number; SKIP: number };
@@ -357,26 +450,46 @@ function sigmoid(z: number): number {
   return e / (1 + e);
 }
 
+/** The fitted category coefficient for a protocol's category (0 when it is not one of the fitted top-10). */
+export function oddsCategoryCoef(category: string | null, model: ModelConstants): number {
+  if (category === null) return 0;
+  for (const [cat, coef] of model.odds_cat) if (cat === category) return coef;
+  return 0;
+}
+
 /**
- * A pre-token protocol's token odds. The cross-sectional logistic probability that a
- * protocol with this TVL, age and growth has a token, discounted by the share still
- * untraded at its age (the survivor discount: see the header). Clamped to [0.01, 0.60]
+ * A pre-token protocol's token odds, in detail. The cross-sectional logistic probability
+ * that a protocol with this TVL, age, growth and category has a token, discounted by
+ * the share still untraded at its age (the survivor discount: see the header). The
+ * category term is the one v4 change that cleared held-out: Dexs and Lending trade
+ * often at a given TVL and age, CEX and Risk Curators rarely. Clamped to [0.01, 0.60]
  * so no row claims certainty or impossibility from a weak fit.
  */
-export function tokenOdds(protocol: SnapshotProtocol, asOf: string, model: ModelConstants): number {
+export function tokenOddsDetail(
+  protocol: SnapshotProtocol,
+  asOf: string,
+  model: ModelConstants,
+): { odds: number; pCross: number; catCoef: number } {
   const age = ageDays(asOf, protocol.listed_at);
   const growth = Math.min(120, Math.max(-60, finite(protocol.change_7d, 0)));
   const la = logAgeForOdds(age);
+  const catCoef = oddsCategoryCoef(protocol.category, model);
   const logit =
     model.odds_intercept +
     model.odds_log_tvl * Math.log(Math.max(1, protocol.tvl_usd)) +
     model.odds_log_age * la +
     model.odds_growth * growth +
-    model.odds_log_age_sq * la * la;
+    model.odds_log_age_sq * la * la +
+    catCoef;
   const pCross = sigmoid(logit);
   const fAge = sigmoid(model.odds_age_intercept + model.odds_age_log_age * la);
-  const odds = pCross * (1 - fAge);
-  return Math.min(0.6, Math.max(0.01, odds));
+  const odds = Math.min(0.6, Math.max(0.01, pCross * (1 - fAge)));
+  return { odds, pCross, catCoef };
+}
+
+/** A pre-token protocol's token odds (see tokenOddsDetail). */
+export function tokenOdds(protocol: SnapshotProtocol, asOf: string, model: ModelConstants): number {
+  return tokenOddsDetail(protocol, asOf, model).odds;
 }
 
 /** Which TVL tercile of the comps a TVL falls in (0 low, 1 middle, 2 high). */
@@ -387,21 +500,37 @@ export function tvlTercile(tvlUsd: number, model: ModelConstants): number {
   return 2;
 }
 
+/** The 80% conformal interval (log space) for a row: per-category quantiles shrunk
+    toward the row's TVL-tercile interval with k = 5, or the tercile interval itself
+    for categories with fewer than 8 comps. */
+export function intervalQuantiles(category: string | null, tvlUsd: number, model: ModelConstants): [number, number] {
+  const tercile = tvlTercile(tvlUsd, model);
+  const tQ10 = model.tercile_q10[tercile]!;
+  const tQ90 = model.tercile_q90[tercile]!;
+  if (category === null) return [tQ10, tQ90];
+  for (const [cat, n, q10, q90] of model.cat_q) {
+    if (cat !== category) continue;
+    const k = 5;
+    return [(n * q10 + k * tQ10) / (n + k), (n * q90 + k * tQ90) / (n + k)];
+  }
+  return [tQ10, tQ90];
+}
+
 /** The implied expected value and its 80% interval for one protocol. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
-): { implied: number; launch: number; odds: number; lo: number; hi: number; predLog: number; growthPct: number; age: number | null } {
+): { implied: number; launch: number; odds: number; lo: number; hi: number; predLog: number; growthPct: number; age: number | null; pCross: number; catCoef: number } {
   const age = ageDays(asOf, protocol.listed_at);
   const growthPct = Math.min(120, Math.max(-60, finite(protocol.change_7d, 0)));
   const { predLog, launch } = launchValue(protocol.tvl_usd, model);
-  const odds = tokenOdds(protocol, asOf, model);
+  const { odds, pCross, catCoef } = tokenOddsDetail(protocol, asOf, model);
   const implied = Math.max(1, Math.round(launch * odds));
-  const tercile = tvlTercile(protocol.tvl_usd, model);
-  const lo = Math.max(1, Math.round(Math.exp(predLog + model.tercile_q10[tercile]!) * odds));
-  const hi = Math.max(lo + 1, Math.round(Math.exp(predLog + model.tercile_q90[tercile]!) * odds));
-  return { implied, launch: Math.round(launch), odds, lo, hi, predLog, growthPct, age };
+  const [q10, q90] = intervalQuantiles(protocol.category, protocol.tvl_usd, model);
+  const lo = Math.max(1, Math.round(Math.exp(predLog + q10) * odds));
+  const hi = Math.max(lo + 1, Math.round(Math.exp(predLog + q90) * odds));
+  return { implied, launch: Math.round(launch), odds, lo, hi, predLog, growthPct, age, pCross, catCoef };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -423,8 +552,8 @@ export function isPreToken(p: SnapshotProtocol): boolean {
  * exclusion rules in full — excluded category, versioned name, a whole word wrapped /
  * staked / staking in the name, or an exchange's name at the start. (The snapshot carries
  * no parentProtocol field, so a protocol the watchlist leaves out for having a parent is
- * not provable from the file; the board never adds a protocol at or above the floor that
- * the watchlist leaves out, and the audit counts the 20 such protocols as left out.)
+ * not provable from the file; the 20 rankable protocols at or above the floor that the
+ * watchlist leaves out are ranked in their own named lane, with the caveat stated.)
  */
 export function isRankable(p: SnapshotProtocol): boolean {
   if (!isPreToken(p)) return false;
@@ -696,13 +825,21 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   // The early radar: pre-token protocols below the watchlist floor that pass the
   // watchlist's exclusion rules in full, by TVL, capped. Never a replacement for a
   // watchlist row: a chosen protocol stays chosen. The snapshot holds 138 such
-  // protocols, so the board is 40 + 138 = 178 rows; 200 is not reachable under the
-  // full rules, and the board does not pad itself with excluded protocols to reach it.
+  // protocols. The above-floor lane: rankable protocols at or above the floor the
+  // watchlist leaves out, by TVL — the snapshot holds 20. The kit input README
+  // settles the lane: the floor is where the house's own reading started, not where
+  // yours must stop. The board is 40 + 138 + 20 = 198 rows: every rankable protocol
+  // in the snapshot, in three named lanes, and it does not pad itself with excluded
+  // protocols to reach 200.
   const early = snapshot.protocols
     .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
+  const aboveFloor = snapshot.protocols
+    .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd >= snapshot.floor_usd)
+    .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  for (const p of aboveFloor) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
     const v = impliedValue(p, snapshot.as_of, model);
@@ -731,6 +868,11 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     // bootstrap 10th-90th range (the refits usually order them the other way).
     // The range is a stability statement about the point rank, so it contains it.
     const range = { lo: Math.min(rawRange.lo, i + 1), hi: Math.max(rawRange.hi, i + 1) };
+    const lane: BoardRow['lane'] = snapshot.watchlist.includes(s.p.slug)
+      ? 'watchlist'
+      : s.p.tvl_usd < snapshot.floor_usd
+        ? 'early'
+        : 'above-floor';
     return {
       rank: i + 1,
       slug: s.p.slug,
@@ -744,6 +886,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       gecko_id: s.p.gecko_id,
       symbol: s.p.symbol,
       token_status: 'pre-token' as const,
+      lane,
       age_days: s.v.age,
       implied_value_usd: implied,
       launch_value_usd: s.v.launch,
@@ -757,6 +900,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
         pred_log_mcap: Math.round(s.v.predLog * 10000) / 10000,
         growth_pct: s.v.growthPct,
         age_days: s.v.age,
+        odds_cat_coef: Math.round(s.v.catCoef * 10000) / 10000,
+        p_cross: Math.round(s.v.pCross * 1000000) / 1000000,
       },
       farm: s.econ,
       farm_steps: steps,
@@ -827,6 +972,7 @@ export function radarRow(row: BoardRow): RadarRow {
     change_7d: row.change_7d,
     mcap_usd: row.mcap_usd,
     listed_at: row.listed_at,
+    lane: row.lane,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
     launch_value_usd: row.launch_value_usd,
@@ -836,6 +982,8 @@ export function radarRow(row: BoardRow): RadarRow {
     rank_lo: row.rank_lo,
     rank_hi: row.rank_hi,
     growth_pct: row.model.growth_pct,
+    odds_cat_coef: row.model.odds_cat_coef,
+    p_cross: row.model.p_cross,
     farm: row.farm,
     farm_steps: row.farm_steps,
   };
@@ -855,7 +1003,12 @@ function exclusionReason(p: SnapshotProtocol): 'category' | 'versioned' | 'wrapp
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const { board, bootstrap } = buildBoardWithBootstrap(snapshot, model);
   const live = liveRows(snapshot);
-  const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+  const lanes = {
+    watchlist: board.filter((r) => r.lane === 'watchlist').length,
+    early: board.filter((r) => r.lane === 'early').length,
+    'above-floor': board.filter((r) => r.lane === 'above-floor').length,
+  };
+  const early = lanes.early;
   const traded = snapshot.protocols.filter((p) => p.symbol !== null).length;
   const preToken = snapshot.protocols.filter(isPreToken).length;
   const rankable = snapshot.protocols.filter(isRankable).length;
@@ -886,6 +1039,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,
+    above_floor_size: lanes['above-floor'],
+    lanes,
     live_size: live.length,
     audit: {
       total: snapshot.protocols.length,
