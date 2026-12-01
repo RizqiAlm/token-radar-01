@@ -15,8 +15,13 @@
 // The value model is fitted, not asserted. On the 128 traded comps (mcap_usd > 0) the log-log
 // fit is log(mcap) = 6.9646 + 0.5223 * log(tvl), R2 0.194, residual SD 2.09 in log space.
 // It is weak and the dashboard says so: the typical miss is 3.40x (median of exp(|LOO
-// residual|)), so every implied value carries an 80% interval, not just a point.
-// The value model is UNCHANGED from radar-3: the v4 term search below tested every
+// residual|)) on all 128 comps, and 3.02x on the 95 dated comps (the full fit's LOO
+// restricted to them: RMSE 1.977 there, 2.444 on the 33 undated). The dated comps are
+// simply easier to predict — the full fit already beats a dated-only refit on the dated
+// comps themselves (1.977 vs 1.985, 3.02x vs 3.23x), so the dated refit is not used:
+// its apparent gain was a subset-composition effect, not a better model. Every implied
+// value carries an 80% interval, not just a point.
+// The value model is UNCHANGED from radar-4: the v5 term search below tested every
 // plausible addition and dropped all of them.
 // Every extra term was tested on held-out data and dropped because it made held-out error
 // worse (LOO RMSE / 5-fold CV / walk-forward 70-30, in log space; baseline mean = 2.728):
@@ -44,13 +49,31 @@
 //   placebo: two random-noise features  LOO 2.119 / 2.135, CV worse — the control fails
 //                                  held-out as it must, so the test table is not a
 //                                  ritual that passes everything.
+// v5 additions, all rejected on the same bars (work/analyze_v4.py, analyze_v4b.py).
+// The fair test that closes the dated-fit question: scored on the SAME 95 dated comps,
+// the full fit's LOO is 1.977 (median miss 3.02x) against the dated fit's 1.985 (3.23x)
+// — the full fit wins on the dated comps too, so refitting on them buys nothing.
+//   lt + lt^2, dated comps        LOO 1.981 vs 1.985, median miss worse (3.28x vs 3.23x)
+//   lt + growth, dated comps      LOO 2.012, CV 2.011, WF70 2.274 (LOO/CV worse)
+//   lt + log age, dated comps     LOO 2.009, CV 2.011, WF70 3.017 (WF collapses)
+//   lt + category intercepts, dated  LOO 2.006, CV 2.019, WF70 2.263
+//   slope shrinkage w = 0.9..0.5   LOO 2.109..2.163, median miss 3.48x..3.96x (w = 1.0 best)
+//   ex-exchange fit (119 comps)    LOO 2.085 on the same 119 vs 2.083 for the full fit: a tie
+//   multiple model (slope = 1)     LOO 2.227 dated / 2.294 all, median miss 4.50x / 4.77x
+//   + category intercepts on the multiple  LOO 2.282 dated — the category-multiple idea
+//                                  that wins elsewhere does not win on this snapshot.
 // Walk-forward uses only the 95 comps with a listed_at (the 33 without one have no time
 // to walk forward on; v1's split sorted them last, putting them all in the test set and
 // reporting 2.439). Clean splits: oldest 70% dated -> newest 30% dated, RMSE 2.305
 // (median miss 3.41x); 80/20, RMSE 2.577; train listed before 2024, test 2024 and later,
-// RMSE 2.058 (median miss 2.91x); the mean baseline is 2.728. A 2000-resample bootstrap
-// of the comps puts the slope at 0.52 with an 80% interval of [0.41, 0.64] and the
-// intercept at 6.99 [4.93, 9.09].
+// RMSE 2.058 (median miss 2.91x). The flat baseline below is the SAME split's train-mean
+// predictor, not a number from another split: WF70 flat 2.197 (median 3.72x), WF80 flat
+// 2.425 (4.60x), 2024-split flat 2.076 (3.23x). v5 corrects the radar-4 baseline of 2.728,
+// which came from a mismatched split and flattered the model: out of time, the slope
+// model barely beats predicting the mean, and the dashboard now says so. The LOO flat
+// baseline is 2.332 (median miss 3.81x) on all 128 comps, 2.153 (3.50x) on the dated 95.
+// A 2000-resample bootstrap of the comps puts the slope at 0.52 with an 80% interval
+// of [0.41, 0.64] and the intercept at 6.99 [4.93, 9.09].
 // The intervals are conformal per TVL tercile of the comps (cuts at $12.2M and $79.4M TVL):
 // the middle tercile's 80% interval is narrower (0.16x-8.45x) than the outer terciles'
 // (0.04x-6.82x and 0.06x-9.62x), instead of one global 0.06x-8.63x for every row.
@@ -137,7 +160,22 @@ export interface ModelConstants {
   walkforward80_rmse: number;
   walkforward2024_rmse: number;
   walkforward_med_mult: number;
+  /** Same-split train-mean flat baselines for the walk-forward splits (v5 corrects the
+      radar-4 baseline, which came from a mismatched split). */
   walkforward_baseline: number;
+  walkforward_flat_med_mult: number;
+  walkforward80_flat_rmse: number;
+  walkforward80_flat_med_mult: number;
+  walkforward2024_flat_rmse: number;
+  walkforward2024_flat_med_mult: number;
+  /** The deployed fit's LOO on the 95 dated comps only (same fit, subset score). */
+  dated_loo_rmse: number;
+  dated_med_mult: number;
+  /** Flat (predict-the-mean) LOO baselines: all 128 comps and the dated 95. */
+  flat_loo_rmse: number;
+  flat_med_mult: number;
+  flat_dated_loo_rmse: number;
+  flat_dated_med_mult: number;
   loo_q10: number;
   loo_q90: number;
   r2: number;
@@ -165,7 +203,10 @@ export interface ModelConstants {
   odds_brier: number;
   odds_brier_cv: number;
   odds_brier_baseline: number;
-  /** Fitted category coefficients of the token-odds logistic (top-10 categories by count). */
+  /** Share of the 76 protocols with the highest token odds that actually have a
+      token (top-decile precision), against the 55% base rate. */
+  odds_top76_precision: number;
+  odds_base_rate: number;
   odds_cat: Array<[string, number]>;
   /** Per-category conformal quantiles (raw LOO residual q10/q90) with comp count; only
       categories with at least 8 comps are used, shrunk toward the row's tercile
@@ -191,7 +232,18 @@ export const MODEL: ModelConstants = {
   walkforward80_rmse: 2.577,
   walkforward2024_rmse: 2.058,
   walkforward_med_mult: 3.41,
-  walkforward_baseline: 2.728,
+  walkforward_baseline: 2.197,
+  walkforward_flat_med_mult: 3.72,
+  walkforward80_flat_rmse: 2.425,
+  walkforward80_flat_med_mult: 4.6,
+  walkforward2024_flat_rmse: 2.076,
+  walkforward2024_flat_med_mult: 3.23,
+  dated_loo_rmse: 1.977,
+  dated_med_mult: 3.02,
+  flat_loo_rmse: 2.332,
+  flat_med_mult: 3.81,
+  flat_dated_loo_rmse: 2.153,
+  flat_dated_med_mult: 3.5,
   loo_q10: -2.7825,
   loo_q90: 2.1551,
   r2: 0.194,
@@ -217,6 +269,8 @@ export const MODEL: ModelConstants = {
   odds_brier: 0.197,
   odds_brier_cv: 0.206,
   odds_brier_baseline: 0.248,
+  odds_top76_precision: 0.8,
+  odds_base_rate: 0.549,
   odds_cat: [
     ['Dexs', 0.9491],
     ['Liquid Staking', -0.6004],
@@ -245,7 +299,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** The cap on early rows below the watchlist floor. The snapshot holds 138 eligible ones. */
 export const EARLY_ROWS = 160;
@@ -315,6 +369,18 @@ export interface BoardRow {
   };
   farm: FarmEconomics;
   farm_steps: string[];
+  /** The five traded comps nearest by log TVL: the row's priced neighbours. */
+  peers: NearestPeer[];
+}
+
+/** One traded comp, as a row's priced neighbour. */
+export interface NearestPeer {
+  slug: string;
+  name: string;
+  tvl_usd: number;
+  mcap_usd: number;
+  /** Market cap per dollar of TVL, rounded to three decimals. */
+  multiple: number;
 }
 
 /** The dashboard's compact view of one row. */
@@ -344,6 +410,7 @@ export interface RadarRow {
   p_cross: number;
   farm: FarmEconomics;
   farm_steps: string[];
+  peers: NearestPeer[];
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value. */
@@ -399,6 +466,8 @@ export interface RadarData {
   };
   rows: RadarRow[];
   live: LiveRow[];
+  /** The 128 traded comps as [log TVL, log mcap] points for the scatter chart. */
+  scatter: Array<[number, number]>;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -857,12 +926,29 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     scored.map((s) => ({ p: s.p, odds: s.v.odds })),
     model,
   );
+  // The traded comps, by log TVL, for each row's five nearest priced neighbours.
+  const compsByLt = snapshot.protocols
+    .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0)
+    .map((p) => ({ p, lt: Math.log(Math.max(1, p.tvl_usd)) }))
+    .sort((a, b) => a.lt - b.lt || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   const rows = scored.map((s, i) => {
     let implied = s.v.implied;
     if (implied >= prev) implied = prev - 1;
     if (implied < 1) implied = 1;
     prev = implied;
     const steps = farmSteps(s.p, s.v.age, s.econ).map(stepText);
+    const rowLt = Math.log(Math.max(1, s.p.tvl_usd));
+    const peers: NearestPeer[] = compsByLt
+      .map((c) => ({ c, d: Math.abs(c.lt - rowLt) }))
+      .sort((a, b) => a.d - b.d || (a.c.p.slug < b.c.p.slug ? -1 : a.c.p.slug > b.c.p.slug ? 1 : 0))
+      .slice(0, 5)
+      .map(({ c }) => ({
+        slug: c.p.slug,
+        name: c.p.name,
+        tvl_usd: c.p.tvl_usd,
+        mcap_usd: c.p.mcap_usd!,
+        multiple: Math.round((c.p.mcap_usd! / Math.max(1, c.p.tvl_usd)) * 1000) / 1000,
+      }));
     const rawRange = boot.ranges.get(s.p.slug) ?? { lo: i + 1, hi: i + 1 };
     // Two rows can be so close in value that the point rank sits outside the
     // bootstrap 10th-90th range (the refits usually order them the other way).
@@ -905,6 +991,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       },
       farm: s.econ,
       farm_steps: steps,
+      peers,
     };
   });
   return rows;
@@ -986,6 +1073,7 @@ export function radarRow(row: BoardRow): RadarRow {
     p_cross: row.model.p_cross,
     farm: row.farm,
     farm_steps: row.farm_steps,
+    peers: row.peers,
   };
 }
 
@@ -1030,6 +1118,11 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   ).length;
   const farmCounts = { FARM: 0, THIN: 0, SKIP: 0 };
   for (const r of board) farmCounts[r.farm.verdict]++;
+  // The traded comps as [log TVL, log mcap] points for the scatter chart.
+  const scatter: Array<[number, number]> = snapshot.protocols
+    .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0)
+    .map((p) => [Math.round(Math.log(Math.max(1, p.tvl_usd)) * 1000) / 1000, Math.round(Math.log(p.mcap_usd!) * 1000) / 1000] as [number, number])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -1059,6 +1152,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     bootstrap,
     rows: board.map(radarRow),
     live,
+    scatter,
   };
   return { board, radar };
 }
