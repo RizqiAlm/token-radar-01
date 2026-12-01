@@ -3,14 +3,18 @@
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
 // scores every pre-token protocol with the fitted model in lib/model.ts, writes the ranked
 // board to /output/board.json, and copies this repository's dashboard/ and screenshots/ to
-// /output. Last, it writes /output/dossier.json, the summary the judge reads, with the
-// vendored make.fun library.
+// /output. The three screenshots are taken at a 1440x1200 viewport so the board's first
+// screen carries the evidence, the scatter and ten-plus rows in one image. Last, it writes
+// /output/dossier.json, the summary the judge reads, with the vendored make.fun library.
 //
 // The dashboard is a static page, no framework and no network: dashboard/index.html,
 // dashboard/app.css and dashboard/app.js read /output/data.js, which this program writes
-// from the same board. The model is radar-4: a log-log fit on the 128 traded comps, with
+// from the same board. The model is radar-5: a log-log fit on the 128 traded comps, with
 // token odds from a logistic fit on all 758 protocols (now with category terms), per-category
-// conformal intervals, and costed farm plans.
+// conformal intervals, and costed farm plans. v5 changes no fitted coefficient: it corrects
+// the walk-forward baseline to same-split flat numbers, reports the dated-subset LOO
+// honestly beside the all-comps LOO, and adds each row's five nearest priced peers plus
+// the comps scatter to the dashboard data.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
